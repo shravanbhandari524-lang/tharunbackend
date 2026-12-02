@@ -15,6 +15,7 @@ import { fileURLToPath } from "url";
 import archiver from "archiver";
 import { spaceRoute, checkSpace } from "./space.js";
 import { cleanPath, safeJoin } from "./folderPath.js";
+import crypto from "crypto";
 dotenv.config({ quiet: true });
 
 // ---------- config ----------
@@ -473,6 +474,86 @@ app.post("/zip-select", requireAuth, async (req, res) => {
     else archive.file(it.full, { name: it.name });
   }
   archive.finalize();
+});
+// ---------- delete (password -> short-lived pass -> delete) ----------
+const deleteLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 5,
+  message: { message: "too many attempts, try again later" },
+});
+
+const safeEqual = (a, b) => {
+  const ha = crypto.createHash("sha256").update(String(a)).digest();
+  const hb = crypto.createHash("sha256").update(String(b)).digest();
+  return crypto.timingSafeEqual(ha, hb);
+};
+
+// step 1: check the password again, hand back a 5 minute delete pass
+// (403, not 401, on purpose: the app logs you out on 401)
+app.post("/delete-auth", requireAuth, deleteLimiter, (req, res) => {
+  const { password } = req.body || {};
+  if (
+    !password ||
+    !process.env.ADMIN_PASS ||
+    !safeEqual(password, process.env.ADMIN_PASS)
+  ) {
+    console.log(`[delete] wrong password from ${req.ip}`);
+    return res.status(403).json({ message: "wrong password" });
+  }
+  const deleteToken = jwt.sign(
+    { purpose: "delete", username: req.user.username },
+    process.env.JWT_SECRET,
+    { expiresIn: "5m" },
+  );
+  res.json({ deleteToken });
+});
+
+// step 2: delete the picked files/folders
+app.post("/delete", requireAuth, async (req, res) => {
+  try {
+    const pass = jwt.verify(
+      String(req.body.deleteToken || ""),
+      process.env.JWT_SECRET,
+    );
+    if (pass.purpose !== "delete" || pass.username !== req.user.username) {
+      throw new Error("bad pass");
+    }
+  } catch {
+    return res
+      .status(403)
+      .json({ message: "password check expired, try again" });
+  }
+
+  const list = Array.isArray(req.body.paths) ? req.body.paths : [];
+  if (!list.length || list.length > 500) {
+    return res.status(400).json({ message: "bad selection" });
+  }
+
+  const targets = [];
+  try {
+    for (const p of list) {
+      const rel = relPath(p);
+      if (!rel) throw new Error("cannot delete the root folder");
+      targets.push({ rel, full: safeJoin(BASE_DIR, rel) });
+    }
+  } catch (err) {
+    return res.status(400).json({ message: err.message || "bad path" });
+  }
+
+  let deleted = 0;
+  const failed = [];
+  for (const t of targets) {
+    try {
+      await fsp.rm(t.full, { recursive: true, force: true });
+      deleted++;
+      console.log(`[delete] ${t.rel} by ${req.user.username} from ${req.ip}`);
+    } catch (err) {
+      failed.push(t.rel);
+      console.error(`[delete] failed ${t.rel}: ${err.message}`);
+    }
+  }
+
+  res.json({ flag: "success", deleted, failed });
 });
 // 1. list the folders
 app.get("/folders", requireAuth, async (req, res) => {
