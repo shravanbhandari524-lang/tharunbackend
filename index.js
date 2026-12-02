@@ -317,6 +317,7 @@ app.post(
     }
   },
 );
+
 // recursive "ls": [{ path, size }]
 const walk = async (dir, base = dir) => {
   const out = [];
@@ -337,6 +338,7 @@ const walk = async (dir, base = dir) => {
 // folder names are already cleaned on upload, so clean() keeps them unchanged
 // and also blocks "../" tricks
 const folderPath = (name) => path.join(BASE_DIR, clean(name));
+
 // ---------- folder viewer ----------
 // "trips//goa/../x" -> "trips/goa/x"  (no "..", no empty parts; dots in file names are kept)
 const relPath = (p) => {
@@ -394,6 +396,7 @@ app.get("/file", requireAuth, async (req, res) => {
     res.status(404).json({ message: "file not found" });
   }
 });
+
 // zip only the picked files/folders (all from the same folder)
 app.post("/zip-select", requireAuth, async (req, res) => {
   let items = [];
@@ -417,6 +420,7 @@ app.post("/zip-select", requireAuth, async (req, res) => {
           full,
           name,
           dir: true,
+          files, // CHANGED: keep the file list for folders
           size: files.reduce((s, f) => s + f.size, 0),
         });
       } else if (st.isFile()) {
@@ -469,12 +473,21 @@ app.post("/zip-select", requireAuth, async (req, res) => {
   });
 
   archive.pipe(res);
+  // CHANGED: add files one by one (no folder entries in the zip)
   for (const it of items) {
-    if (it.dir) archive.directory(it.full, it.name);
-    else archive.file(it.full, { name: it.name });
+    if (it.dir) {
+      for (const f of it.files) {
+        archive.file(path.join(it.full, f.path), {
+          name: `${it.name}/${f.path}`,
+        });
+      }
+    } else {
+      archive.file(it.full, { name: it.name });
+    }
   }
   archive.finalize();
 });
+
 // ---------- delete (password -> short-lived pass -> delete) ----------
 const deleteLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -540,12 +553,17 @@ app.post("/delete", requireAuth, async (req, res) => {
     return res.status(400).json({ message: err.message || "bad path" });
   }
 
+  // CHANGED: also count individual files (the app plays one sound per file)
   let deleted = 0;
+  let files = 0;
   const failed = [];
   for (const t of targets) {
     try {
+      const st = await fsp.lstat(t.full).catch(() => null);
+      const n = !st ? 0 : st.isDirectory() ? (await walk(t.full)).length : 1;
       await fsp.rm(t.full, { recursive: true, force: true });
       deleted++;
+      files += n;
       console.log(`[delete] ${t.rel} by ${req.user.username} from ${req.ip}`);
     } catch (err) {
       failed.push(t.rel);
@@ -553,9 +571,10 @@ app.post("/delete", requireAuth, async (req, res) => {
     }
   }
 
-  res.json({ flag: "success", deleted, failed });
+  res.json({ flag: "success", deleted, files, failed });
 });
-// 1. list the folders
+
+// 1. list the folders (old, the app no longer uses it)
 app.get("/folders", requireAuth, async (req, res) => {
   const entries = await fsp
     .readdir(BASE_DIR, { withFileTypes: true })
@@ -565,7 +584,7 @@ app.get("/folders", requireAuth, async (req, res) => {
   });
 });
 
-// 2. ls of one folder
+// 2. ls of one folder (old, the app no longer uses it)
 app.get("/folders/:name", requireAuth, async (req, res) => {
   const dir = folderPath(req.params.name);
   try {
@@ -580,7 +599,7 @@ app.get("/folders/:name", requireAuth, async (req, res) => {
   }
 });
 
-// 3. stream the folder as
+// 3. stream a folder as a zip: /zip?path=trips/goa  (or old /download/:name)
 app.get(["/download/:name", "/zip"], requireAuth, async (req, res) => {
   let dir;
   let files;
@@ -637,9 +656,13 @@ app.get(["/download/:name", "/zip"], requireAuth, async (req, res) => {
   });
 
   archive.pipe(res);
-  archive.directory(dir, false);
+  // CHANGED: add files one by one (no folder entries in the zip)
+  for (const f of files) {
+    archive.file(path.join(dir, f.path), { name: f.path });
+  }
   archive.finalize();
 });
+
 // ---------- error handler ----------
 app.use((err, req, res, next) => {
   console.error(err);
