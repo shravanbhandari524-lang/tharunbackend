@@ -26,7 +26,7 @@ if (!process.env.JWT_SECRET) {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 8080;
 const BASE_DIR = path.resolve(
-  process.env.UPLOAD_DIR || path.join(__dirname, "uploads")
+  process.env.UPLOAD_DIR || path.join(__dirname, "uploads"),
 );
 const SECURE = process.env.COOKIE_SECURE === "true";
 const ONE_DAY = 24 * 60 * 60 * 1000;
@@ -61,7 +61,7 @@ const makeReporter = (label) => {
         if (!force && now - lastDraw < 150) return;
         lastDraw = now;
         process.stdout.write(
-          `\r[${label}] ${bar(pct)} ${String(Math.round(pct)).padStart(3)}%  ${text}   `
+          `\r[${label}] ${bar(pct)} ${String(Math.round(pct)).padStart(3)}%  ${text}   `,
         );
       } else {
         const bucket = Math.floor(pct / 10);
@@ -79,7 +79,9 @@ const makeReporter = (label) => {
 
 // ---------- upload setup ----------
 const clean = (s) =>
-  String(s || "").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 50) || "misc";
+  String(s || "")
+    .replace(/[^a-zA-Z0-9_-]/g, "_")
+    .slice(0, 50) || "misc";
 
 const storage = multer.diskStorage({
   destination: (req, file, cb) => {
@@ -115,7 +117,7 @@ const trackUpload = (req, res, next) => {
     const pct = total ? (received / total) * 100 : 0;
     rep.update(
       pct,
-      `${mb(received)}${total ? "/" + mb(total) : ""} MB  ${speed.toFixed(1)} MB/s  from ${from}`
+      `${mb(received)}${total ? "/" + mb(total) : ""} MB  ${speed.toFixed(1)} MB/s  from ${from}`,
     );
   });
 
@@ -123,13 +125,15 @@ const trackUpload = (req, res, next) => {
     finished = true;
     const secs = Math.max((Date.now() - start) / 1000, 0.001);
     rep.finish(
-      `done: ${mb(received)} MB in ${secs.toFixed(1)}s (${(received / 1048576 / secs).toFixed(1)} MB/s)`
+      `done: ${mb(received)} MB in ${secs.toFixed(1)}s (${(received / 1048576 / secs).toFixed(1)} MB/s)`,
     );
   });
 
   res.on("close", () => {
     if (!finished) {
-      rep.finish(`aborted at ${mb(received)}${total ? "/" + mb(total) : ""} MB`);
+      rep.finish(
+        `aborted at ${mb(received)}${total ? "/" + mb(total) : ""} MB`,
+      );
     }
   });
 
@@ -165,7 +169,8 @@ const safeExtract = (zipPath, outDir, onProgress) =>
           if (type === 0o120000) throw new Error("symlinks are not allowed");
 
           bytes += entry.uncompressedSize;
-          if (bytes > MAX_UNZIPPED) throw new Error("zip is too large when unpacked");
+          if (bytes > MAX_UNZIPPED)
+            throw new Error("zip is too large when unpacked");
 
           const target = path.resolve(outDir, entry.fileName);
           if (!target.startsWith(root)) throw new Error("unsafe path in zip");
@@ -175,7 +180,7 @@ const safeExtract = (zipPath, outDir, onProgress) =>
           } else {
             await fsp.mkdir(path.dirname(target), { recursive: true });
             const stream = await new Promise((res, rej) =>
-              zf.openReadStream(entry, (e, s) => (e ? rej(e) : res(s)))
+              zf.openReadStream(entry, (e, s) => (e ? rej(e) : res(s))),
             );
             await pipeline(stream, fs.createWriteStream(target));
           }
@@ -202,7 +207,7 @@ app.use(
     credentials: true,
     allowedHeaders: ["Content-Type", "Authorization"],
     exposedHeaders: ["X-Total-Size"],
-  })
+  }),
 );
 app.use(express.json());
 app.use(cookieParser());
@@ -211,7 +216,8 @@ app.use(cookieParser());
 const requireAuth = (req, res, next) => {
   const header = req.headers.authorization || "";
   const token =
-    req.cookies.token || (header.startsWith("Bearer ") ? header.slice(7) : null);
+    req.cookies.token ||
+    (header.startsWith("Bearer ") ? header.slice(7) : null);
 
   if (!token) return res.status(401).json({ message: "not logged in" });
   try {
@@ -247,7 +253,7 @@ app.post("/login", loginLimiter, (req, res) => {
     const token = jwt.sign(
       { username, role: "admin" },
       process.env.JWT_SECRET,
-      { expiresIn: "1d" }
+      { expiresIn: "1d" },
     );
     res.cookie("token", token, { ...COOKIE, maxAge: ONE_DAY });
     console.log(`[login ] success for ${username} from ${req.ip}`);
@@ -295,20 +301,20 @@ app.post(
       await fsp.mkdir(outDir, { recursive: true });
 
       const { count } = await safeExtract(zipPath, outDir, (d, t) =>
-        rep.update((d / t) * 100, `${d}/${t} files`, d === t)
+        rep.update((d / t) * 100, `${d}/${t} files`, d === t),
       );
 
       await fsp.unlink(zipPath); // delete the .zip
       rep.finish(
-        `done in ${((Date.now() - started) / 1000).toFixed(1)}s -> ${outDir}`
+        `done in ${((Date.now() - started) / 1000).toFixed(1)}s -> ${outDir}`,
       );
       res.json({ flag: "success", saved: outDir, files: count });
     } catch (err) {
-  console.error(`\n[unzip ] failed: ${err.message}`);
-  await fsp.unlink(zipPath).catch(() => {});
-  res.status(400).json({ message: "invalid or unsafe zip" });
-}
-}
+      console.error(`\n[unzip ] failed: ${err.message}`);
+      await fsp.unlink(zipPath).catch(() => {});
+      res.status(400).json({ message: "invalid or unsafe zip" });
+    }
+  },
 );
 // recursive "ls": [{ path, size }]
 const walk = async (dir, base = dir) => {
@@ -318,7 +324,10 @@ const walk = async (dir, base = dir) => {
     if (e.isDirectory()) out.push(...(await walk(full, base)));
     else if (e.isFile()) {
       const { size } = await fsp.stat(full);
-      out.push({ path: path.relative(base, full).split(path.sep).join("/"), size });
+      out.push({
+        path: path.relative(base, full).split(path.sep).join("/"),
+        size,
+      });
     }
   }
   return out;
@@ -332,7 +341,10 @@ const folderPath = (name) => path.join(BASE_DIR, clean(name));
 const relPath = (p) => {
   const s = String(p || "");
   if (s.includes("\0")) throw new Error("bad path");
-  return s.split(/[\\/]+/).filter((x) => x && x !== "." && x !== "..").join("/");
+  return s
+    .split(/[\\/]+/)
+    .filter((x) => x && x !== "." && x !== "..")
+    .join("/");
 };
 
 // list ONE level: subfolders + files
@@ -358,7 +370,11 @@ app.get("/browse", requireAuth, async (req, res) => {
     files.sort((a, b) => a.name.localeCompare(b.name));
 
     // parent: null at the root, "" means "go to root"
-    const parent = rel ? (rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "") : null;
+    const parent = rel
+      ? rel.includes("/")
+        ? rel.slice(0, rel.lastIndexOf("/"))
+        : ""
+      : null;
 
     res.json({ path: rel, parent, folders, files });
   } catch {
@@ -377,11 +393,95 @@ app.get("/file", requireAuth, async (req, res) => {
     res.status(404).json({ message: "file not found" });
   }
 });
+// zip only the picked files/folders (all from the same folder)
+app.post("/zip-select", requireAuth, async (req, res) => {
+  let items = [];
+  try {
+    const list = Array.isArray(req.body.paths) ? req.body.paths : [];
+    if (!list.length || list.length > 500) throw new Error("bad selection");
 
+    const seen = new Set();
+    for (const p of list) {
+      const rel = relPath(p);
+      if (!rel) throw new Error("bad path");
+      const full = safeJoin(BASE_DIR, rel);
+      const name = path.basename(full);
+      if (seen.has(name)) continue;
+      seen.add(name);
+
+      const st = await fsp.stat(full);
+      if (st.isDirectory()) {
+        const files = await walk(full);
+        items.push({
+          full,
+          name,
+          dir: true,
+          size: files.reduce((s, f) => s + f.size, 0),
+        });
+      } else if (st.isFile()) {
+        items.push({ full, name, dir: false, size: st.size });
+      }
+    }
+    if (!items.length) throw new Error("nothing to zip");
+  } catch {
+    return res.status(404).json({ message: "selection not found" });
+  }
+
+  const totalSize = items.reduce((s, i) => s + i.size, 0);
+  const rep = makeReporter("download");
+  const start = Date.now();
+  let sent = 0;
+  let finished = false;
+
+  console.log(
+    `[download] ${items.length} selected item(s), ${mb(totalSize)} MB -> ${req.ip}`,
+  );
+
+  res.setHeader("Content-Type", "application/zip");
+  res.setHeader("X-Total-Size", String(totalSize));
+
+  const archive = archiver("zip", { zlib: { level: 0 } });
+  archive.on("data", (chunk) => {
+    sent += chunk.length;
+    const secs = Math.max((Date.now() - start) / 1000, 0.001);
+    const pct = totalSize ? Math.min((sent / totalSize) * 100, 99) : 0;
+    rep.update(
+      pct,
+      `${mb(sent)}/${mb(totalSize)} MB  ${(sent / 1048576 / secs).toFixed(1)} MB/s  to ${req.ip}`,
+    );
+  });
+  archive.on("end", () => {
+    finished = true;
+    rep.finish(
+      `done: ${mb(sent)} MB in ${((Date.now() - start) / 1000).toFixed(1)}s`,
+    );
+  });
+  archive.on("error", (err) => {
+    console.error("\n[download] failed:", err.message);
+    res.destroy(err);
+  });
+  res.on("close", () => {
+    if (!finished) {
+      rep.finish(`cancelled at ${mb(sent)} MB`);
+      archive.abort();
+    }
+  });
+
+  archive.pipe(res);
+  for (const it of items) {
+    if (it.dir) archive.directory(it.full, it.name);
+    else archive.file(it.full, { name: it.name });
+  }
+  archive.finalize();
+});
 // 1. list the folders
 app.get("/folders", requireAuth, async (req, res) => {
-  const entries = await fsp.readdir(BASE_DIR, { withFileTypes: true }).catch(() => []);
-  res.json({ folders: entries.filter((e) => e.isDirectory()).map((e) => e.name) });
+  const entries = await fsp
+    .readdir(BASE_DIR, { withFileTypes: true })
+    .catch(() => []);
+  res.json({
+    folders: entries.filter((e) => e.isDirectory()).map((e) => e.name),
+  });
 });
 
 // 2. ls of one folder
@@ -399,14 +499,15 @@ app.get("/folders/:name", requireAuth, async (req, res) => {
   }
 });
 
-// 3. stream the folder as 
+// 3. stream the folder as
 app.get(["/download/:name", "/zip"], requireAuth, async (req, res) => {
   let dir;
   let files;
   try {
-    dir = req.query.path !== undefined
-      ? safeJoin(BASE_DIR, relPath(req.query.path))
-      : folderPath(req.params.name);
+    dir =
+      req.query.path !== undefined
+        ? safeJoin(BASE_DIR, relPath(req.query.path))
+        : folderPath(req.params.name);
     files = await walk(dir);
   } catch {
     return res.status(404).json({ message: "folder not found" });
@@ -419,7 +520,9 @@ app.get(["/download/:name", "/zip"], requireAuth, async (req, res) => {
   let sent = 0;
   let finished = false;
 
-  console.log(`[download] ${name} (${files.length} files, ${mb(totalSize)} MB) -> ${req.ip}`);
+  console.log(
+    `[download] ${name} (${files.length} files, ${mb(totalSize)} MB) -> ${req.ip}`,
+  );
 
   res.setHeader("Content-Type", "application/zip");
   res.setHeader("X-Total-Size", String(totalSize)); // the app uses this for its % bar
@@ -429,12 +532,17 @@ app.get(["/download/:name", "/zip"], requireAuth, async (req, res) => {
     sent += chunk.length;
     const secs = Math.max((Date.now() - start) / 1000, 0.001);
     const pct = totalSize ? Math.min((sent / totalSize) * 100, 99) : 0;
-    rep.update(pct, `${mb(sent)}/${mb(totalSize)} MB  ${(sent / 1048576 / secs).toFixed(1)} MB/s  to ${req.ip}`);
+    rep.update(
+      pct,
+      `${mb(sent)}/${mb(totalSize)} MB  ${(sent / 1048576 / secs).toFixed(1)} MB/s  to ${req.ip}`,
+    );
   });
   archive.on("end", () => {
     finished = true;
     const secs = Math.max((Date.now() - start) / 1000, 0.001);
-    rep.finish(`done: ${mb(sent)} MB in ${secs.toFixed(1)}s (${(sent / 1048576 / secs).toFixed(1)} MB/s)`);
+    rep.finish(
+      `done: ${mb(sent)} MB in ${secs.toFixed(1)}s (${(sent / 1048576 / secs).toFixed(1)} MB/s)`,
+    );
   });
   archive.on("error", (err) => {
     console.error("\n[download] failed:", err.message);
